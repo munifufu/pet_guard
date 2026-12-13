@@ -58,8 +58,23 @@ class PetForm : Form
     int idleThresholdMin = 10;                  // 键鼠空闲超过这么久视为离开，0=关闭
     string skinName = "";                       // ""=默认皮肤
     bool schedLunch = false, schedOffWork = false, schedSleep = false;
+    int schedLunchH = 12, schedLunchM = 0;
+    int schedOffH = 18, schedOffM = 0;
+    int schedSleepH = 23, schedSleepM = 0;
     string lastSchedFired = "";                 // 已触发的作息点标记，防重复
-    Dictionary<string, int> weekTotals = new Dictionary<string, int>(); // 名称 -> 近7天总量(含今日)
+    int cycleMode = 0;                          // 0=健康周期 1=番茄模式
+    DateTime cycleStart = DateTime.MinValue;
+    int cyclePhase = 0;                         // 0=20分眼睛 1=40分小口 2=60分大休息
+    bool bigBreak = false;                      // 正在大休息等待一键打卡
+    DateTime specialUntil = DateTime.MinValue;  // 安全模式截止
+    bool safeNoKegel = true, safeNoWater = false, safeNoEye = false;
+    int sipMl = 100, bigWaterMl = 150;
+    int kegelCap = 6, pomoCap = 6;
+    int xpTotal = 0, xpCreditedToday = 0;
+    string xpDate = "";
+    int streak = 0;
+    string streakDate = "";
+    string celebratedDate = "";
     DateTime lockStart = DateTime.MinValue;
     int restThresholdMin = 20;   // 锁屏超过这么久才算休息（午休），短暂离开不重新计时
     bool hasPos = false;
@@ -81,12 +96,12 @@ class PetForm : Form
     string BehaviorPath { get { return Path.Combine(ConfigDir, "behaviors.txt"); } }
     string StatePath { get { return Path.Combine(ConfigDir, "state.txt"); } }
 
-    Bitmap sprFront, sprSide, sprBack, sprDrink, sprHappy, sprStretch, sprWalk;
-    Bitmap rawFront, rawSide, rawBack, rawDrink, rawHappy, rawStretch, rawWalk;
+    Bitmap sprFront, sprSide, sprBack, sprDrink, sprHappy, sprStretch, sprWalk, sprJump, sprFlip1, sprFlip2, sprFlip3;
+    Bitmap rawFront, rawSide, rawBack, rawDrink, rawHappy, rawStretch, rawWalk, rawJump, rawFlip1, rawFlip2, rawFlip3;
     int PetH = 56;
     Bitmap canvas;
 
-    const int M_HIDDEN = 0, M_IN = 1, M_WAIT = 2, M_HAPPY = 4, M_OUT = 5, M_MANUAL = 6;
+    const int M_HIDDEN = 0, M_IN = 1, M_WAIT = 2, M_HAPPY = 4, M_OUT = 5, M_MANUAL = 6, M_MICRO = 7;
     int mode = M_HIDDEN;
     int current = -1;
     string happyAction = "none";
@@ -223,11 +238,14 @@ class PetForm : Form
     void ReleaseSprites()
     {
         Bitmap[] all = new Bitmap[] { sprFront, sprSide, sprBack, sprDrink, sprHappy,
-            sprStretch, sprWalk, rawFront, rawSide, rawBack, rawDrink, rawHappy,
-            rawStretch, rawWalk, canvas };
+            sprStretch, sprWalk, sprJump, sprFlip1, sprFlip2, sprFlip3,
+            rawFront, rawSide, rawBack, rawDrink, rawHappy,
+            rawStretch, rawWalk, rawJump, rawFlip1, rawFlip2, rawFlip3, canvas };
         foreach (Bitmap b in all) if (b != null) b.Dispose();
         sprFront = sprSide = sprBack = sprDrink = sprHappy = sprStretch = sprWalk = null;
+        sprJump = sprFlip1 = sprFlip2 = sprFlip3 = null;
         rawFront = rawSide = rawBack = rawDrink = rawHappy = rawStretch = rawWalk = null;
+        rawJump = rawFlip1 = rawFlip2 = rawFlip3 = null;
         canvas = null;
     }
 
@@ -252,6 +270,10 @@ class PetForm : Form
         rawHappy = LoadRaw("frame_happy.png");
         rawStretch = LoadRaw("frame_stretch.png");
         rawWalk = LoadRaw("frame_walk.png");
+        rawJump = LoadRaw("frame_jump.png");
+        rawFlip1 = LoadRaw("frame_flip1.png");
+        rawFlip2 = LoadRaw("frame_flip2.png");
+        rawFlip3 = LoadRaw("frame_flip3.png");
         RescaleSprites();
     }
 
@@ -264,6 +286,10 @@ class PetForm : Form
         if (sprHappy != null) sprHappy.Dispose();
         if (sprStretch != null) sprStretch.Dispose();
         if (sprWalk != null) sprWalk.Dispose();
+        if (sprJump != null) sprJump.Dispose();
+        if (sprFlip1 != null) sprFlip1.Dispose();
+        if (sprFlip2 != null) sprFlip2.Dispose();
+        if (sprFlip3 != null) sprFlip3.Dispose();
         sprFront = ScaleSprite(rawFront);
         sprSide = ScaleSprite(rawSide);
         sprBack = ScaleSprite(rawBack);
@@ -271,6 +297,10 @@ class PetForm : Form
         sprHappy = ScaleSprite(rawHappy);
         sprStretch = ScaleSprite(rawStretch);
         sprWalk = ScaleSprite(rawWalk);
+        sprJump = ScaleSprite(rawJump);
+        sprFlip1 = ScaleSprite(rawFlip1);
+        sprFlip2 = ScaleSprite(rawFlip2);
+        sprFlip3 = ScaleSprite(rawFlip3);
     }
 
     void ApplySize()
@@ -301,8 +331,9 @@ class PetForm : Form
                     "# 每行一个行为：名称|间隔分钟|提醒语|完成语|按钮文字|动作|每次数值|单位|每日目标\r\n" +
                     "# 动作可选 drink（跟着喝水）/ circle（绕两圈）/ none（无）。后四项可省略。\r\n" +
                     "# 也可以在她的右键菜单里改每次量和每日目标，会自动写回本文件。\r\n" +
-                    "喝水|30|我要喝水|已喝水|喝水了|drink|250|ml|2000\r\n" +
-                    "站起来活动|60|站起来活动一下|活动完了|活动完了|circle|5|分钟|30\r\n",
+                    "喝水|60|我要喝水|已喝水|喝水了|drink|150|ml|1600\r\n" +
+                    "提肛小助手|60|提肛时间|运动完了|运动完了|jump|1|次|6\r\n" +
+                    "站起来活动|60|站起来活动一下|活动完了|活动完了|circle|1|次|6\r\n",
                     new UTF8Encoding(true));
             }
             foreach (string line in File.ReadAllLines(BehaviorPath, Encoding.UTF8))
@@ -332,7 +363,7 @@ class PetForm : Form
                 b.Unit = p.Length >= 8 && p[7].Trim().Length > 0 ? p[7].Trim()
                        : isWater ? "ml" : isMove ? "分钟" : "次";
                 b.Goal = p.Length >= 9 && int.TryParse(p[8].Trim(), out goal) && goal > 0 ? goal
-                       : isWater ? 2000 : isMove ? 30 : 0;
+                       : isWater ? 1600 : isMove ? 30 : 0;
                 b.NextDue = DateTime.Now.AddMinutes(min);
                 behaviors.Add(b);
             }
@@ -398,32 +429,19 @@ class PetForm : Form
                 string[] kv = line.Split(new char[] { '=' }, 2);
                 if (kv.Length != 2) continue;
                 string k = kv[0].Trim(), v = kv[1].Trim();
-                if (k == "idleMin") { int r; if (int.TryParse(v, out r) && r >= 0) idleThresholdMin = r; }
+                if (k == "cycleMode") int.TryParse(v, out cycleMode);
+                else if (k == "sipMl") int.TryParse(v, out sipMl);
+                else if (k == "bigWaterMl") int.TryParse(v, out bigWaterMl);
+                else if (k == "caps") { string[] cp = v.Split(','); if (cp.Length == 2) { int.TryParse(cp[0], out kegelCap); int.TryParse(cp[1], out pomoCap); } }
+                else if (k == "xp") { string[] xp = v.Split(','); if (xp.Length == 3) { xpDate = xp[0]; int.TryParse(xp[1], out xpTotal); int.TryParse(xp[2], out xpCreditedToday); } }
+                else if (k == "streak") { string[] st = v.Split(','); if (st.Length == 2) { streakDate = st[0]; int.TryParse(st[1], out streak); } }
+                else if (k == "celebrated") celebratedDate = v;
+                else if (k == "safeOpts") { string[] so = v.Split(','); if (so.Length == 3) { safeNoKegel = so[0] == "1"; safeNoWater = so[1] == "1"; safeNoEye = so[2] == "1"; } }
+                else if (k == "idleMin") { int r; if (int.TryParse(v, out r) && r >= 0) idleThresholdMin = r; }
                 else if (k == "skin") skinName = v;
                 else if (k == "sched") { string[] sp = v.Split(','); if (sp.Length == 3) { schedLunch = sp[0] == "1"; schedOffWork = sp[1] == "1"; schedSleep = sp[2] == "1"; } }
+                else if (k == "schedTimes") { string[] st2 = v.Split(','); if (st2.Length == 6) { int.TryParse(st2[0], out schedLunchH); int.TryParse(st2[1], out schedLunchM); int.TryParse(st2[2], out schedOffH); int.TryParse(st2[3], out schedOffM); int.TryParse(st2[4], out schedSleepH); int.TryParse(st2[5], out schedSleepM); } }
                 else if (k == "pomodoro") { string[] pp = v.Split(','); if (pp.Length == 2) { pomodoroDate = pp[0]; int.TryParse(pp[1], out pomodoroToday); } }
-                else if (k.StartsWith("hist:"))
-                {
-                    // hist:yyyy-MM-dd:名称=总量,次数
-                    string rest = k.Substring(5);
-                    int ci = rest.IndexOf(':');
-                    if (ci > 0)
-                    {
-                        DateTime d;
-                        if (DateTime.TryParse(rest.Substring(0, ci), out d) &&
-                            d >= DateTime.Today.AddDays(-6) && d < DateTime.Today)
-                        {
-                            int tot;
-                            if (int.TryParse(v.Split(',')[0], out tot))
-                            {
-                                string nm = rest.Substring(ci + 1);
-                                int cur;
-                                weekTotals.TryGetValue(nm, out cur);
-                                weekTotals[nm] = cur + tot;
-                            }
-                        }
-                    }
-                }
                 else if (k == "restMin") { int r; if (int.TryParse(v, out r) && r >= 1) restThresholdMin = r; }
                 else if (k == "petH") { int h; if (int.TryParse(v, out h) && h >= 32 && h <= 260) PetH = h; }
                 else if (k == "posX") { int x; if (int.TryParse(v, out x)) { restPos.X = x; hasPos = true; } }
@@ -466,7 +484,16 @@ class PetForm : Form
             sb.AppendLine("idleMin=" + idleThresholdMin);
             sb.AppendLine("skin=" + skinName);
             sb.AppendLine("sched=" + (schedLunch ? "1" : "0") + "," + (schedOffWork ? "1" : "0") + "," + (schedSleep ? "1" : "0"));
+            sb.AppendLine("schedTimes=" + schedLunchH + "," + schedLunchM + "," + schedOffH + "," + schedOffM + "," + schedSleepH + "," + schedSleepM);
             sb.AppendLine("pomodoro=" + pomodoroDate + "," + pomodoroToday);
+            sb.AppendLine("cycleMode=" + cycleMode);
+            sb.AppendLine("sipMl=" + sipMl);
+            sb.AppendLine("bigWaterMl=" + bigWaterMl);
+            sb.AppendLine("caps=" + kegelCap + "," + pomoCap);
+            sb.AppendLine("xp=" + xpDate + "," + xpTotal + "," + xpCreditedToday);
+            sb.AppendLine("streak=" + streakDate + "," + streak);
+            sb.AppendLine("celebrated=" + celebratedDate);
+            sb.AppendLine("safeOpts=" + (safeNoKegel ? "1" : "0") + "," + (safeNoWater ? "1" : "0") + "," + (safeNoEye ? "1" : "0"));
             sb.AppendLine("posX=" + restPos.X);
             sb.AppendLine("posY=" + restPos.Y);
             foreach (Behavior b in behaviors)
@@ -503,34 +530,14 @@ class PetForm : Form
         }
     }
 
-    int WeekTotal(Behavior b)
-    {
-        EnsureToday(b);
-        int sum = b.TodayTotal;
-        try
-        {
-            if (File.Exists(HistoryPath))
-            {
-                foreach (string line in File.ReadAllLines(HistoryPath, Encoding.UTF8))
-                {
-                    string[] p = line.Split('|');
-                    if (p.Length != 4 || p[1] != b.Name) continue;
-                    DateTime d;
-                    int tot;
-                    if (DateTime.TryParse(p[0], out d) &&
-                        d >= DateTime.Today.AddDays(-6) && d < DateTime.Today &&
-                        int.TryParse(p[2], out tot))
-                        sum += tot;
-                }
-            }
-        }
-        catch { }
-        return sum;
-    }
 
     string ProgressText(Behavior b)
     {
         EnsureToday(b);
+        if (b.Name.Contains("提肛"))
+            return b.Name + " " + b.TodayCount + "/" + kegelCap + "次";
+        if (b.Name.Contains("活动") || b.Name.Contains("站"))
+            return b.Name + " " + b.TodayCount + "次";
         if (b.Goal > 0)
             return b.Name + " " + b.TodayTotal + "/" + b.Goal + b.Unit + "（" + b.TodayCount + "次）";
         return b.Name + " " + b.TodayTotal + b.Unit + "（" + b.TodayCount + "次）";
@@ -541,6 +548,11 @@ class PetForm : Form
     {
         menu.Items.Clear();
 
+        CreditXp();
+        ToolStripMenuItem health = new ToolStripMenuItem(
+            "Lv." + Level + " · 健康分 " + HealthScore() + "/100 · 连续 " + streak + " 天");
+        health.Enabled = false;
+        menu.Items.Add(health);
         ToolStripMenuItem header = new ToolStripMenuItem("今日进度");
         header.Enabled = false;
         menu.Items.Add(header);
@@ -549,10 +561,6 @@ class PetForm : Form
             ToolStripMenuItem line = new ToolStripMenuItem("　" + ProgressText(b));
             line.Enabled = false;
             menu.Items.Add(line);
-            ToolStripMenuItem wk = new ToolStripMenuItem(
-                "　本周" + b.Name + " " + WeekTotal(b) + b.Unit);
-            wk.Enabled = false;
-            menu.Items.Add(wk);
         }
         EnsurePomodoroToday();
         if (pomodoroToday > 0)
@@ -574,6 +582,13 @@ class PetForm : Form
                 RestartTimers();
             };
             menu.Items.Add(stop);
+        }
+        else if (pomodoroToday >= pomoCap)
+        {
+            ToolStripMenuItem pomoFull = new ToolStripMenuItem(
+                "今日番茄已达上限（" + pomoCap + " 个）");
+            pomoFull.Enabled = false;
+            menu.Items.Add(pomoFull);
         }
         else
         {
@@ -603,9 +618,17 @@ class PetForm : Form
         {
             Behavior b = behaviors[i];
             int idx = i;
-            ToolStripMenuItem item = new ToolStripMenuItem(
-                b.ButtonText + "（+" + b.Amount + b.Unit + "）");
-            item.Click += delegate { CompleteBehavior(idx, b.Amount); };
+            bool countOnly = b.Name.Contains("提肛") || b.Name.Contains("活动") ||
+                             b.Name.Contains("站");
+            ToolStripMenuItem item = new ToolStripMenuItem(countOnly
+                ? b.ButtonText + "（+1次）"
+                : b.ButtonText + "（+" + b.Amount + b.Unit + "）");
+            item.Click += delegate { CompleteBehavior(idx, countOnly ? 1 : b.Amount); };
+            if (countOnly)
+            {
+                menu.Items.Add(item);
+                continue;
+            }
 
             int[] presets = b.Unit == "ml" ? new int[] { 150, 200, 250, 300, 500 }
                           : b.Unit == "分钟" ? new int[] { 3, 5, 10, 15 }
@@ -746,19 +769,71 @@ class PetForm : Form
         menu.Items.Add(idleSet);
 
         ToolStripMenuItem schedSet = new ToolStripMenuItem("作息提醒");
-        ToolStripMenuItem s1 = new ToolStripMenuItem("午休 12:00");
-        s1.Checked = schedLunch;
-        s1.Click += delegate { schedLunch = !schedLunch; SaveState(); ScheduleCheck(); };
-        ToolStripMenuItem s2 = new ToolStripMenuItem("下班 18:00");
-        s2.Checked = schedOffWork;
-        s2.Click += delegate { schedOffWork = !schedOffWork; SaveState(); ScheduleCheck(); };
-        ToolStripMenuItem s3 = new ToolStripMenuItem("睡觉 23:00");
-        s3.Checked = schedSleep;
-        s3.Click += delegate { schedSleep = !schedSleep; SaveState(); ScheduleCheck(); };
-        schedSet.DropDownItems.Add(s1);
-        schedSet.DropDownItems.Add(s2);
-        schedSet.DropDownItems.Add(s3);
+        schedSet.DropDownItems.Add(SchedItem("午休", schedLunch, schedLunchH, schedLunchM,
+            delegate { schedLunch = !schedLunch; },
+            delegate(int h, int m) { schedLunchH = h; schedLunchM = m; schedLunch = true; }));
+        schedSet.DropDownItems.Add(SchedItem("下班", schedOffWork, schedOffH, schedOffM,
+            delegate { schedOffWork = !schedOffWork; },
+            delegate(int h, int m) { schedOffH = h; schedOffM = m; schedOffWork = true; }));
+        schedSet.DropDownItems.Add(SchedItem("睡觉", schedSleep, schedSleepH, schedSleepM,
+            delegate { schedSleep = !schedSleep; },
+            delegate(int h, int m) { schedSleepH = h; schedSleepM = m; schedSleep = true; }));
         menu.Items.Add(schedSet);
+
+        ToolStripMenuItem modeSet = new ToolStripMenuItem("提醒模式");
+        ToolStripMenuItem m0 = new ToolStripMenuItem("健康周期（20/40/60）");
+        if (cycleMode == 0) m0.Checked = true;
+        m0.Click += delegate { cycleMode = 0; RestartTimers(); SaveState(); };
+        ToolStripMenuItem m1 = new ToolStripMenuItem("番茄模式（25+5）");
+        if (cycleMode == 1) m1.Checked = true;
+        m1.Click += delegate { cycleMode = 1; SaveState(); ScheduleCheck(); };
+        modeSet.DropDownItems.Add(m0);
+        modeSet.DropDownItems.Add(m1);
+        menu.Items.Add(modeSet);
+
+        ToolStripMenuItem special = new ToolStripMenuItem(
+            SpecialMode ? "安全模式（已开启）" : "安全模式");
+        if (SpecialMode) special.Checked = true;
+        ToolStripMenuItem spToggle = new ToolStripMenuItem(
+            SpecialMode ? "关闭安全模式" : "开启安全模式（2小时）");
+        spToggle.Click += delegate
+        {
+            specialUntil = SpecialMode ? DateTime.MinValue : DateTime.Now.AddHours(2);
+            if (tray != null) tray.Text = NextInfo();
+        };
+        special.DropDownItems.Add(spToggle);
+        special.DropDownItems.Add(new ToolStripSeparator());
+        ToolStripMenuItem spHint = new ToolStripMenuItem("选择不做提醒的项目：");
+        spHint.Enabled = false;
+        special.DropDownItems.Add(spHint);
+        ToolStripMenuItem spK = new ToolStripMenuItem("提肛提醒");
+        spK.Checked = safeNoKegel;
+        spK.Click += delegate { safeNoKegel = !safeNoKegel; SaveState(); };
+        ToolStripMenuItem spW = new ToolStripMenuItem("喝水提醒");
+        spW.Checked = safeNoWater;
+        spW.Click += delegate { safeNoWater = !safeNoWater; SaveState(); };
+        ToolStripMenuItem spE = new ToolStripMenuItem("眼睛微休息");
+        spE.Checked = safeNoEye;
+        spE.Click += delegate { safeNoEye = !safeNoEye; SaveState(); };
+        special.DropDownItems.Add(spK);
+        special.DropDownItems.Add(spW);
+        special.DropDownItems.Add(spE);
+        menu.Items.Add(special);
+
+        ToolStripMenuItem healthSet = new ToolStripMenuItem("健康设置");
+        ToolStripMenuItem hs1 = new ToolStripMenuItem("微休息小口量（当前 " + sipMl + "ml）…");
+        hs1.Click += delegate { int v = AskNumber("微休息小口量（ml）", sipMl); if (v > 0) { sipMl = v; SaveState(); } };
+        ToolStripMenuItem hs2 = new ToolStripMenuItem("大休息喝水量（当前 " + bigWaterMl + "ml）…");
+        hs2.Click += delegate { int v = AskNumber("大休息喝水量（ml）", bigWaterMl); if (v > 0) { bigWaterMl = v; SaveState(); } };
+        ToolStripMenuItem hs3 = new ToolStripMenuItem("提肛每日上限（当前 " + kegelCap + " 次）…");
+        hs3.Click += delegate { int v = AskNumber("提肛每日上限（次）", kegelCap); if (v > 0) { kegelCap = v; SaveState(); } };
+        ToolStripMenuItem hs4 = new ToolStripMenuItem("番茄每日上限（当前 " + pomoCap + " 个）…");
+        hs4.Click += delegate { int v = AskNumber("番茄每日上限（个）", pomoCap); if (v > 0) { pomoCap = v; SaveState(); } };
+        healthSet.DropDownItems.Add(hs1);
+        healthSet.DropDownItems.Add(hs2);
+        healthSet.DropDownItems.Add(hs3);
+        healthSet.DropDownItems.Add(hs4);
+        menu.Items.Add(healthSet);
 
         ToolStripMenuItem skinSet = new ToolStripMenuItem("换皮肤");
         ToolStripMenuItem skinDef = new ToolStripMenuItem("默认皮肤");
@@ -820,6 +895,70 @@ class PetForm : Form
         ToolStripMenuItem exit = new ToolStripMenuItem("退出");
         exit.Click += delegate { Close(); };
         menu.Items.Add(exit);
+    }
+
+    ToolStripMenuItem SchedItem(string name, bool on, int h, int m,
+        Action toggle, Action<int, int> setTime)
+    {
+        ToolStripMenuItem item = new ToolStripMenuItem(
+            name + " " + h.ToString("00") + ":" + m.ToString("00"));
+        item.Checked = on;
+        ToolStripMenuItem tgl = new ToolStripMenuItem(on ? "关闭提醒" : "开启提醒");
+        tgl.Click += delegate { toggle(); SaveState(); ScheduleCheck(); };
+        ToolStripMenuItem set = new ToolStripMenuItem("设置时间…");
+        set.Click += delegate
+        {
+            int nh, nm;
+            if (AskTime(name + "时间（时:分，如 12:30）", h, m, out nh, out nm))
+            {
+                setTime(nh, nm);
+                SaveState();
+                ScheduleCheck();
+            }
+        };
+        item.DropDownItems.Add(tgl);
+        item.DropDownItems.Add(set);
+        return item;
+    }
+
+    bool AskTime(string title, int curH, int curM, out int h, out int m)
+    {
+        h = curH; m = curM;
+        using (Form f = new Form())
+        {
+            f.Text = title;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.ClientSize = new Size(240, 96);
+            f.MaximizeBox = false;
+            f.MinimizeBox = false;
+            f.TopMost = true;
+            TextBox box = new TextBox();
+            box.Text = curH.ToString("00") + ":" + curM.ToString("00");
+            box.Location = new Point(16, 16);
+            box.Width = 208;
+            Button ok = new Button();
+            ok.Text = "确定";
+            ok.Location = new Point(64, 52);
+            ok.DialogResult = DialogResult.OK;
+            Button cancel = new Button();
+            cancel.Text = "取消";
+            cancel.Location = new Point(144, 52);
+            cancel.DialogResult = DialogResult.Cancel;
+            f.Controls.Add(box);
+            f.Controls.Add(ok);
+            f.Controls.Add(cancel);
+            f.AcceptButton = ok;
+            f.CancelButton = cancel;
+            if (f.ShowDialog() != DialogResult.OK) return false;
+            string[] p = box.Text.Trim().Split(':');
+            if (p.Length != 2) return false;
+            int hh, mm;
+            if (!int.TryParse(p[0], out hh) || !int.TryParse(p[1], out mm)) return false;
+            if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return false;
+            h = hh; m = mm;
+            return true;
+        }
     }
 
     int AskNumber(string title, int currentValue)
@@ -963,6 +1102,8 @@ class PetForm : Form
     // 休息结束：所有提醒间隔从现在重新开始，不补发休息期间错过的
     void RestartTimers()
     {
+        cycleStart = DateTime.Now;
+        cyclePhase = 0;
         foreach (Behavior b in behaviors)
             b.NextDue = DateTime.Now.AddMinutes(b.IntervalMin);
         SaveState();
@@ -991,13 +1132,14 @@ class PetForm : Form
         pomodoroToday++;
         SaveState();
         RestartTimers();
-        if (mode == M_HIDDEN && !sessionLocked)
+        if (!sessionLocked && mode == M_HIDDEN)
+            ShowBigBreak("专注完成 · ");
+        else if (!sessionLocked && (mode == M_MANUAL || mode == M_WAIT))
         {
-            current = -1;
-            bubbleText = "专注完成 · 今日" + pomodoroToday + "个番茄";
-            happyAction = "stretch";
-            pendingHappy = true;
-            StartEnter();
+            bigBreak = true;
+            bubbleText = "专注完成 · " + BigBreakText();
+            mode = M_WAIT;
+            Render();
         }
     }
 
@@ -1026,9 +1168,9 @@ class PetForm : Form
         string bestText = "";
         object[,] points = new object[,]
         {
-            { schedLunch, 12, 0, "午休时间，休息一下" },
-            { schedOffWork, 18, 0, "下班啦，活动活动" },
-            { schedSleep, 23, 0, "该睡觉了" }
+            { schedLunch, schedLunchH, schedLunchM, "午休时间，休息一下" },
+            { schedOffWork, schedOffH, schedOffM, "下班啦，活动活动" },
+            { schedSleep, schedSleepH, schedSleepM, "该睡觉了" }
         };
         for (int i = 0; i < 3; i++)
         {
@@ -1042,6 +1184,149 @@ class PetForm : Form
         return best;
     }
 
+    Behavior WaterB()
+    {
+        foreach (Behavior b in behaviors) if (b.Name.Contains("水")) return b;
+        return null;
+    }
+    Behavior KegelB()
+    {
+        foreach (Behavior b in behaviors) if (b.Name.Contains("提肛")) return b;
+        return null;
+    }
+    bool IsCycleBehavior(Behavior b)
+    {
+        return b.Name.Contains("水") || b.Name.Contains("提肛") ||
+               b.Name.Contains("活动") || b.Name.Contains("站");
+    }
+    bool SpecialMode { get { return DateTime.Now < specialUntil; } }
+    bool SuppressKegel { get { return SpecialMode && safeNoKegel; } }
+    bool SuppressWater { get { return SpecialMode && safeNoWater; } }
+    bool SuppressEye { get { return SpecialMode && safeNoEye; } }
+
+    int HealthScore()
+    {
+        double s = 0;
+        Behavior w = WaterB();
+        if (w != null)
+        {
+            EnsureToday(w);
+            int goal = w.Goal > 0 ? w.Goal : 1600;
+            s += 60.0 * Math.Min(1.0, (double)w.TodayTotal / goal);
+        }
+        Behavior k = KegelB();
+        if (k != null)
+        {
+            EnsureToday(k);
+            s += 40.0 * Math.Min(1.0, (double)k.TodayCount / Math.Max(1, kegelCap));
+        }
+        return (int)Math.Round(s);
+    }
+
+    void CreditXp()
+    {
+        string today = DateTime.Today.ToString("yyyy-MM-dd");
+        if (xpDate != today) { xpDate = today; xpCreditedToday = 0; }
+        int score = HealthScore();
+        if (score > xpCreditedToday)
+        {
+            xpTotal += score - xpCreditedToday;
+            xpCreditedToday = score;
+        }
+        if (score >= 80 && streakDate != today)
+        {
+            streak = streakDate == DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd")
+                ? streak + 1 : 1;
+            streakDate = today;
+        }
+        SaveState();
+    }
+
+    int Level { get { return 1 + xpTotal / 500; } }
+
+    string BigBreakText()
+    {
+        Behavior w = WaterB();
+        Behavior k = KegelB();
+        bool needWater = !SuppressWater && (w == null || w.Goal <= 0 || w.TodayTotal < w.Goal);
+        bool needKegel = !SuppressKegel && k != null && k.TodayCount < kegelCap;
+        if (needWater && needKegel) return "起身活动：喝" + bigWaterMl + "ml + 提肛1组，双击我打卡";
+        if (needWater) return "起身活动：喝" + bigWaterMl + "ml，双击我打卡";
+        if (needKegel) return "起身活动 + 提肛1组，双击我打卡";
+        return "起身活动一下，双击我打卡";
+    }
+
+    void ShowBigBreak(string prefix)
+    {
+        bigBreak = true;
+        current = -1;
+        bubbleText = prefix + BigBreakText();
+        StartEnter();
+    }
+
+    void ShowMicro(bool withSip)
+    {
+        current = -1;
+        if (withSip)
+        {
+            Behavior w = WaterB();
+            if (w != null && (w.Goal <= 0 || w.TodayTotal < w.Goal))
+            {
+                EnsureToday(w);
+                w.TodayTotal += sipMl;
+                w.TodayCount++;
+                CreditXp();
+                bubbleText = "看远处20秒，顺手喝口水（+" + sipMl + "ml）";
+            }
+            else bubbleText = "看远处20秒，眨眨眼";
+        }
+        else bubbleText = "看远处20秒，眨眨眼";
+        pendingMicro = true;
+        StartEnter();
+    }
+    bool pendingMicro = false;
+
+    // 左键一键打卡：喝水+提肛+眼睛，奖励跳一下；满分后空翻庆祝
+    void CombinedCheckin()
+    {
+        bigBreak = false;
+        Behavior w = WaterB();
+        if (!SuppressWater && w != null && (w.Goal <= 0 || w.TodayTotal < w.Goal))
+        {
+            EnsureToday(w);
+            w.TodayTotal += bigWaterMl;
+            w.TodayCount++;
+        }
+        Behavior k = KegelB();
+        if (!SuppressKegel && k != null && k.TodayCount < kegelCap)
+        {
+            EnsureToday(k);
+            k.TodayTotal += 1;
+            k.TodayCount++;
+        }
+        CreditXp();
+        int score = HealthScore();
+        string today = DateTime.Today.ToString("yyyy-MM-dd");
+        if (score >= 100 && celebratedDate != today)
+        {
+            celebratedDate = today;
+            bubbleText = "今日任务全完成！连续第" + Math.Max(1, streak) + "天";
+            happyAction = "flip";
+        }
+        else
+        {
+            bubbleText = "打卡成功 · 健康分" + score;
+            happyAction = "jump3";
+        }
+        cycleStart = DateTime.Now;
+        cyclePhase = 0;
+        mode = M_HAPPY;
+        animTick = 0;
+        animTimer.Start();
+        SaveState();
+        Render();
+    }
+
     void ScheduleCheck()
     {
         if (checkTimer == null) return;
@@ -1050,6 +1335,11 @@ class PetForm : Form
             if (b.NextDue < next) next = b.NextDue;
         if (pauseUntil > DateTime.Now && pauseUntil < next) next = pauseUntil;
         if (pomodoroEnd > DateTime.Now && pomodoroEnd < next) next = pomodoroEnd;
+        if (cycleMode == 0 && cycleStart != DateTime.MinValue && cyclePhase < 3)
+        {
+            DateTime phaseAt = cycleStart.AddMinutes(cyclePhase == 0 ? 20 : cyclePhase == 1 ? 40 : 60);
+            if (phaseAt > DateTime.Now && phaseAt < next) next = phaseAt;
+        }
         string schedText;
         DateTime sp = NextSchedulePoint(out schedText);
         if (sp > DateTime.Now && sp < next) next = sp;
@@ -1083,9 +1373,9 @@ class PetForm : Form
         // 作息点刚过（2 分钟内）且未触发过则提醒
         foreach (object[] pt in new object[][]
         {
-            new object[] { schedLunch, 12, 0, "午休时间，休息一下" },
-            new object[] { schedOffWork, 18, 0, "下班啦，活动活动" },
-            new object[] { schedSleep, 23, 0, "该睡觉了" }
+            new object[] { schedLunch, schedLunchH, schedLunchM, "午休时间，休息一下" },
+            new object[] { schedOffWork, schedOffH, schedOffM, "下班啦，活动活动" },
+            new object[] { schedSleep, schedSleepH, schedSleepM, "该睡觉了" }
         })
         {
             if (!(bool)pt[0]) continue;
@@ -1105,11 +1395,35 @@ class PetForm : Form
             }
         }
         bool idleAway = idleThresholdMin > 0 && IdleMinutes() >= idleThresholdMin;
+        // 健康周期引擎
+        if (cycleMode == 0 && !sessionLocked && pomodoroEnd == DateTime.MinValue &&
+            mode == M_HIDDEN && !idleAway && !IsFullscreenAppActive() &&
+            DateTime.Now >= pauseUntil)
+        {
+            if (cycleStart == DateTime.MinValue) { cycleStart = DateTime.Now; cyclePhase = 0; }
+            double elapsed = (DateTime.Now - cycleStart).TotalMinutes;
+            if (cyclePhase == 0 && elapsed >= 20)
+            {
+                cyclePhase = 1;
+                if (!SuppressEye) ShowMicro(false);
+            }
+            else if (cyclePhase == 1 && elapsed >= 40)
+            {
+                cyclePhase = 2;
+                if (SuppressEye)
+                {
+                    if (!SuppressWater) { Behavior w2 = WaterB(); if (w2 != null && (w2.Goal <= 0 || w2.TodayTotal < w2.Goal)) { EnsureToday(w2); w2.TodayTotal += sipMl; w2.TodayCount++; CreditXp(); } }
+                }
+                else ShowMicro(!SuppressWater);
+            }
+            else if (cyclePhase == 2 && elapsed >= 60) { cyclePhase = 3; ShowBigBreak(""); }
+        }
         if (!sessionLocked && pomodoroEnd == DateTime.MinValue && !idleAway &&
             mode == M_HIDDEN && DateTime.Now >= pauseUntil && !IsFullscreenAppActive())
         {
             for (int i = 0; i < behaviors.Count; i++)
             {
+                if (IsCycleBehavior(behaviors[i])) continue;
                 if (DateTime.Now >= behaviors[i].NextDue)
                 {
                     ShowReminder(i);
@@ -1180,13 +1494,25 @@ class PetForm : Form
         b.TodayTotal += amount;
         b.TodayCount++;
         b.NextDue = DateTime.Now.AddMinutes(b.IntervalMin);
-        if (b.Goal > 0 && wasBelowGoal && b.TodayTotal >= b.Goal)
+        CreditXp();
+        if (b.Name.Contains("提肛"))
+            bubbleText = b.DoneText + " · 今日" + b.TodayCount + "/" + kegelCap + "次";
+        else if (b.Name.Contains("活动") || b.Name.Contains("站"))
+            bubbleText = b.DoneText + " · 今日" + b.TodayCount + "次";
+        else if (b.Goal > 0 && wasBelowGoal && b.TodayTotal >= b.Goal)
             bubbleText = "今日" + b.Name + "目标达成！";
         else if (b.Goal > 0)
             bubbleText = b.DoneText + " · " + b.TodayTotal + "/" + b.Goal + b.Unit;
         else
             bubbleText = b.DoneText + " · 今日" + b.TodayTotal + b.Unit;
-        happyAction = b.Action;
+        happyAction = b.Name.Contains("提肛") ? "jump" : b.Action;
+        string todayStr = DateTime.Today.ToString("yyyy-MM-dd");
+        if (HealthScore() >= 100 && celebratedDate != todayStr)
+        {
+            celebratedDate = todayStr;
+            bubbleText = "今日任务全完成！连续第" + Math.Max(1, streak) + "天";
+            happyAction = "flip";
+        }
         Rectangle wa = Screen.PrimaryScreen.WorkingArea;
         circleCenter = new Point(
             Math.Min(restPos.X, wa.Right - Width - 140),
@@ -1243,7 +1569,13 @@ class PetForm : Form
             Render();
             if (p >= 1.0)
             {
-                if (pendingHappy)
+                if (pendingMicro)
+                {
+                    pendingMicro = false;
+                    mode = M_MICRO;
+                    animTick = 0;
+                }
+                else if (pendingHappy)
                 {
                     pendingHappy = false;
                     mode = M_HAPPY;
@@ -1252,7 +1584,7 @@ class PetForm : Form
                 else
                 {
                     animTimer.Stop();
-                    mode = current >= 0 ? M_WAIT : M_MANUAL;
+                    mode = (current >= 0 || bigBreak) ? M_WAIT : M_MANUAL;
                 }
                 Render();
             }
@@ -1268,7 +1600,7 @@ class PetForm : Form
         }
         else if (mode == M_HAPPY)
         {
-            int total = happyAction == "circle" ? 142 : happyAction == "drink" ? 72 : happyAction == "stretch" ? 54 : 42;
+            int total = happyAction == "circle" ? 142 : happyAction == "drink" ? 72 : happyAction == "stretch" ? 54 : happyAction == "jump" ? 38 : happyAction == "jump3" ? 110 : happyAction == "flip" ? 160 : 42;
             if (happyAction == "circle" && animTick <= 116)
             {
                 double ang = animTick / 116.0 * Math.PI * 4;
@@ -1286,6 +1618,10 @@ class PetForm : Form
                 Location = restPos;
                 StartLeave();
             }
+        }
+        else if (mode == M_MICRO)
+        {
+            if (animTick >= 850) StartLeave();
         }
         else if ((mode == M_WAIT || mode == M_MANUAL) && hovering)
         {
@@ -1329,12 +1665,13 @@ class PetForm : Form
             hasPos = true;
             SaveState();
         }
+        // 大休息打卡走双击，单击不触发
     }
 
     void OnDoubleClick(object sender, MouseEventArgs e)
     {
-        if (mode == M_MANUAL) StartLeave();
-        else if (mode == M_WAIT) Snooze();
+        // 双击 = 喝水+提肛一键打卡，连跳三下（大休息或手动叫出都一样）
+        if (mode == M_WAIT || mode == M_MANUAL) CombinedCheckin();
     }
 
     protected override void WndProc(ref Message m)
@@ -1379,7 +1716,33 @@ class PetForm : Form
             int petX = (Width - spr.Width) / 2;
             int petY = Height - PetH - 38;
 
-            if (mode == M_HAPPY && happyAction == "drink")
+            if (mode == M_HAPPY && (happyAction == "jump" || happyAction == "jump3" || happyAction == "flip"))
+            {
+                Bitmap frame;
+                double lift;
+                if (happyAction == "jump")
+                {
+                    frame = sprJump;
+                    lift = Math.Sin(Math.Min(1.0, animTick / 38.0) * Math.PI);
+                }
+                else if (happyAction == "jump3")
+                {
+                    frame = sprJump;
+                    lift = Math.Abs(Math.Sin(Math.Min(1.0, animTick / 110.0) * Math.PI * 3));
+                }
+                else if (animTick < 34) { frame = sprFlip1; lift = animTick / 34.0 * 0.8; }
+                else if (animTick < 68) { frame = sprFlip2; lift = 0.8 + Math.Sin((animTick - 34) / 34.0 * Math.PI) * 0.35; }
+                else if (animTick < 92) { frame = sprFlip3; lift = Math.Max(0, 0.8 - (animTick - 68) / 24.0 * 0.8); }
+                else
+                {
+                    frame = sprJump;
+                    double hp = (animTick - 92) / 68.0;
+                    lift = Math.Abs(Math.Sin(hp * Math.PI * 3)) * 0.55;
+                }
+                int yOff = (int)(lift * PetH * 0.38);
+                g.DrawImage(frame, (Width - frame.Width) / 2, petY - yOff, frame.Width, PetH);
+            }
+            else if (mode == M_HAPPY && happyAction == "drink")
             {
                 // 整帧喝水动作：捧杯帧 + 微微后仰律动，结尾开心帧
                 double p = Math.Min(1.0, animTick / 72.0);
