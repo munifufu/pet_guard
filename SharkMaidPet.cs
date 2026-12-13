@@ -52,6 +52,14 @@ class PetForm : Form
     List<Behavior> behaviors = new List<Behavior>();
     DateTime pauseUntil = DateTime.MinValue;
     bool sessionLocked = false;
+    DateTime pomodoroEnd = DateTime.MinValue;   // 番茄钟结束时间，MinValue=未在专注
+    int pomodoroToday = 0;
+    string pomodoroDate = "";
+    int idleThresholdMin = 10;                  // 键鼠空闲超过这么久视为离开，0=关闭
+    string skinName = "";                       // ""=默认皮肤
+    bool schedLunch = false, schedOffWork = false, schedSleep = false;
+    string lastSchedFired = "";                 // 已触发的作息点标记，防重复
+    Dictionary<string, int> weekTotals = new Dictionary<string, int>(); // 名称 -> 近7天总量(含今日)
     DateTime lockStart = DateTime.MinValue;
     int restThresholdMin = 20;   // 锁屏超过这么久才算休息（午休），短暂离开不重新计时
     bool hasPos = false;
@@ -179,6 +187,14 @@ class PetForm : Form
     // ---------- 精灵 ----------
     Bitmap LoadRaw(string name)
     {
+        if (skinName.Length > 0)
+        {
+            string p = Path.Combine(ConfigDir, "skins", skinName, name);
+            if (File.Exists(p))
+            {
+                try { return new Bitmap(p); } catch { }
+            }
+        }
         Assembly asm = Assembly.GetExecutingAssembly();
         using (Stream s = asm.GetManifestResourceStream(name))
         {
@@ -382,7 +398,33 @@ class PetForm : Form
                 string[] kv = line.Split(new char[] { '=' }, 2);
                 if (kv.Length != 2) continue;
                 string k = kv[0].Trim(), v = kv[1].Trim();
-                if (k == "restMin") { int r; if (int.TryParse(v, out r) && r >= 1) restThresholdMin = r; }
+                if (k == "idleMin") { int r; if (int.TryParse(v, out r) && r >= 0) idleThresholdMin = r; }
+                else if (k == "skin") skinName = v;
+                else if (k == "sched") { string[] sp = v.Split(','); if (sp.Length == 3) { schedLunch = sp[0] == "1"; schedOffWork = sp[1] == "1"; schedSleep = sp[2] == "1"; } }
+                else if (k == "pomodoro") { string[] pp = v.Split(','); if (pp.Length == 2) { pomodoroDate = pp[0]; int.TryParse(pp[1], out pomodoroToday); } }
+                else if (k.StartsWith("hist:"))
+                {
+                    // hist:yyyy-MM-dd:名称=总量,次数
+                    string rest = k.Substring(5);
+                    int ci = rest.IndexOf(':');
+                    if (ci > 0)
+                    {
+                        DateTime d;
+                        if (DateTime.TryParse(rest.Substring(0, ci), out d) &&
+                            d >= DateTime.Today.AddDays(-6) && d < DateTime.Today)
+                        {
+                            int tot;
+                            if (int.TryParse(v.Split(',')[0], out tot))
+                            {
+                                string nm = rest.Substring(ci + 1);
+                                int cur;
+                                weekTotals.TryGetValue(nm, out cur);
+                                weekTotals[nm] = cur + tot;
+                            }
+                        }
+                    }
+                }
+                else if (k == "restMin") { int r; if (int.TryParse(v, out r) && r >= 1) restThresholdMin = r; }
                 else if (k == "petH") { int h; if (int.TryParse(v, out h) && h >= 32 && h <= 260) PetH = h; }
                 else if (k == "posX") { int x; if (int.TryParse(v, out x)) { restPos.X = x; hasPos = true; } }
                 else if (k == "posY") { int y; if (int.TryParse(v, out y)) { restPos.Y = y; hasPos = true; } }
@@ -421,6 +463,10 @@ class PetForm : Form
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("petH=" + PetH);
             sb.AppendLine("restMin=" + restThresholdMin);
+            sb.AppendLine("idleMin=" + idleThresholdMin);
+            sb.AppendLine("skin=" + skinName);
+            sb.AppendLine("sched=" + (schedLunch ? "1" : "0") + "," + (schedOffWork ? "1" : "0") + "," + (schedSleep ? "1" : "0"));
+            sb.AppendLine("pomodoro=" + pomodoroDate + "," + pomodoroToday);
             sb.AppendLine("posX=" + restPos.X);
             sb.AppendLine("posY=" + restPos.Y);
             foreach (Behavior b in behaviors)
@@ -433,15 +479,53 @@ class PetForm : Form
         catch { }
     }
 
+    string HistoryPath { get { return Path.Combine(ConfigDir, "history.txt"); } }
+
     void EnsureToday(Behavior b)
     {
         string today = DateTime.Today.ToString("yyyy-MM-dd");
         if (b.StatDate != today)
         {
+            if (b.StatDate.Length > 0 && b.TodayTotal > 0)
+            {
+                try
+                {
+                    Directory.CreateDirectory(ConfigDir);
+                    File.AppendAllText(HistoryPath,
+                        b.StatDate + "|" + b.Name + "|" + b.TodayTotal + "|" + b.TodayCount + "\r\n",
+                        new UTF8Encoding(true));
+                }
+                catch { }
+            }
             b.StatDate = today;
             b.TodayTotal = 0;
             b.TodayCount = 0;
         }
+    }
+
+    int WeekTotal(Behavior b)
+    {
+        EnsureToday(b);
+        int sum = b.TodayTotal;
+        try
+        {
+            if (File.Exists(HistoryPath))
+            {
+                foreach (string line in File.ReadAllLines(HistoryPath, Encoding.UTF8))
+                {
+                    string[] p = line.Split('|');
+                    if (p.Length != 4 || p[1] != b.Name) continue;
+                    DateTime d;
+                    int tot;
+                    if (DateTime.TryParse(p[0], out d) &&
+                        d >= DateTime.Today.AddDays(-6) && d < DateTime.Today &&
+                        int.TryParse(p[2], out tot))
+                        sum += tot;
+                }
+            }
+        }
+        catch { }
+        return sum;
     }
 
     string ProgressText(Behavior b)
@@ -465,6 +549,52 @@ class PetForm : Form
             ToolStripMenuItem line = new ToolStripMenuItem("　" + ProgressText(b));
             line.Enabled = false;
             menu.Items.Add(line);
+            ToolStripMenuItem wk = new ToolStripMenuItem(
+                "　本周" + b.Name + " " + WeekTotal(b) + b.Unit);
+            wk.Enabled = false;
+            menu.Items.Add(wk);
+        }
+        EnsurePomodoroToday();
+        if (pomodoroToday > 0)
+        {
+            ToolStripMenuItem pl = new ToolStripMenuItem("　今日番茄 " + pomodoroToday + " 个");
+            pl.Enabled = false;
+            menu.Items.Add(pl);
+        }
+        menu.Items.Add(new ToolStripSeparator());
+
+        if (pomodoroEnd > DateTime.Now)
+        {
+            int remain = (int)Math.Ceiling((pomodoroEnd - DateTime.Now).TotalMinutes);
+            ToolStripMenuItem stop = new ToolStripMenuItem(
+                "番茄钟专注中（剩 " + remain + " 分钟）— 点击取消");
+            stop.Click += delegate
+            {
+                pomodoroEnd = DateTime.MinValue;
+                RestartTimers();
+            };
+            menu.Items.Add(stop);
+        }
+        else
+        {
+            ToolStripMenuItem pomo = new ToolStripMenuItem("开始番茄钟（25 分钟专注）");
+            pomo.Click += delegate { StartPomodoro(25); };
+            foreach (int pm in new int[] { 15, 25, 45, 60 })
+            {
+                int v = pm;
+                ToolStripMenuItem sub = new ToolStripMenuItem(v + " 分钟");
+                if (v == 25) sub.Checked = true;
+                sub.Click += delegate { StartPomodoro(v); };
+                pomo.DropDownItems.Add(sub);
+            }
+            ToolStripMenuItem pomoCustom = new ToolStripMenuItem("自定义时长…");
+            pomoCustom.Click += delegate
+            {
+                int v = AskNumber("番茄钟时长（分钟）", 25);
+                if (v > 0) StartPomodoro(v);
+            };
+            pomo.DropDownItems.Add(pomoCustom);
+            menu.Items.Add(pomo);
         }
         menu.Items.Add(new ToolStripSeparator());
 
@@ -604,6 +734,67 @@ class PetForm : Form
         }
         menu.Items.Add(restSet);
 
+        ToolStripMenuItem idleSet = new ToolStripMenuItem("久坐空闲判定");
+        foreach (int im in new int[] { 0, 5, 10, 15 })
+        {
+            int v = im;
+            ToolStripMenuItem sub = new ToolStripMenuItem(v == 0 ? "关闭" : "空闲 " + v + " 分钟算离开");
+            if (v == idleThresholdMin) sub.Checked = true;
+            sub.Click += delegate { idleThresholdMin = v; SaveState(); };
+            idleSet.DropDownItems.Add(sub);
+        }
+        menu.Items.Add(idleSet);
+
+        ToolStripMenuItem schedSet = new ToolStripMenuItem("作息提醒");
+        ToolStripMenuItem s1 = new ToolStripMenuItem("午休 12:00");
+        s1.Checked = schedLunch;
+        s1.Click += delegate { schedLunch = !schedLunch; SaveState(); ScheduleCheck(); };
+        ToolStripMenuItem s2 = new ToolStripMenuItem("下班 18:00");
+        s2.Checked = schedOffWork;
+        s2.Click += delegate { schedOffWork = !schedOffWork; SaveState(); ScheduleCheck(); };
+        ToolStripMenuItem s3 = new ToolStripMenuItem("睡觉 23:00");
+        s3.Checked = schedSleep;
+        s3.Click += delegate { schedSleep = !schedSleep; SaveState(); ScheduleCheck(); };
+        schedSet.DropDownItems.Add(s1);
+        schedSet.DropDownItems.Add(s2);
+        schedSet.DropDownItems.Add(s3);
+        menu.Items.Add(schedSet);
+
+        ToolStripMenuItem skinSet = new ToolStripMenuItem("换皮肤");
+        ToolStripMenuItem skinDef = new ToolStripMenuItem("默认皮肤");
+        if (skinName.Length == 0) skinDef.Checked = true;
+        skinDef.Click += delegate { skinName = ""; SaveState(); ReleaseSprites(); if (Visible) { EnsureSprites(); Render(); } };
+        skinSet.DropDownItems.Add(skinDef);
+        try
+        {
+            string skinsDir = Path.Combine(ConfigDir, "skins");
+            if (Directory.Exists(skinsDir))
+            {
+                foreach (string dir in Directory.GetDirectories(skinsDir))
+                {
+                    string nm = Path.GetFileName(dir);
+                    ToolStripMenuItem sub = new ToolStripMenuItem(nm);
+                    if (nm == skinName) sub.Checked = true;
+                    sub.Click += delegate { skinName = nm; SaveState(); ReleaseSprites(); if (Visible) { EnsureSprites(); Render(); } };
+                    skinSet.DropDownItems.Add(sub);
+                }
+            }
+        }
+        catch { }
+        ToolStripMenuItem skinHelp = new ToolStripMenuItem("打开皮肤文件夹（放自制帧图）");
+        skinHelp.Click += delegate
+        {
+            try
+            {
+                string skinsDir = Path.Combine(ConfigDir, "skins");
+                Directory.CreateDirectory(skinsDir);
+                System.Diagnostics.Process.Start("explorer.exe", "\"" + skinsDir + "\"");
+            }
+            catch { }
+        };
+        skinSet.DropDownItems.Add(skinHelp);
+        menu.Items.Add(skinSet);
+
         ToolStripMenuItem size = new ToolStripMenuItem("她的大小");
         int[] sizes = new int[] { 40, 56, 84, 128, 196 };
         string[] sizeNames = new string[] { "迷你", "小（默认）", "中", "大", "特大" };
@@ -685,6 +876,9 @@ class PetForm : Form
 
     string NextInfo()
     {
+        if (pomodoroEnd > DateTime.Now)
+            return "鲨鱼女仆：番茄钟专注中，剩 " +
+                Math.Ceiling((pomodoroEnd - DateTime.Now).TotalMinutes) + " 分钟";
         if (DateTime.Now < pauseUntil)
             return "鲨鱼女仆：暂停到 " + pauseUntil.ToString("HH:mm");
         Behavior next = null;
@@ -776,6 +970,78 @@ class PetForm : Form
         if (tray != null) tray.Text = NextInfo();
     }
 
+    void EnsurePomodoroToday()
+    {
+        string today = DateTime.Today.ToString("yyyy-MM-dd");
+        if (pomodoroDate != today) { pomodoroDate = today; pomodoroToday = 0; }
+    }
+
+    void StartPomodoro(int minutes)
+    {
+        pomodoroEnd = DateTime.Now.AddMinutes(minutes);
+        if (mode != M_HIDDEN) StartLeave();
+        ScheduleCheck();
+        if (tray != null) tray.Text = NextInfo();
+    }
+
+    void FinishPomodoro()
+    {
+        pomodoroEnd = DateTime.MinValue;
+        EnsurePomodoroToday();
+        pomodoroToday++;
+        SaveState();
+        RestartTimers();
+        if (mode == M_HIDDEN && !sessionLocked)
+        {
+            current = -1;
+            bubbleText = "专注完成 · 今日" + pomodoroToday + "个番茄";
+            happyAction = "stretch";
+            pendingHappy = true;
+            StartEnter();
+        }
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+
+    double IdleMinutes()
+    {
+        try
+        {
+            LASTINPUTINFO info = new LASTINPUTINFO();
+            info.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+            if (!GetLastInputInfo(ref info)) return 0;
+            uint idleMs = (uint)Environment.TickCount - info.dwTime;
+            return idleMs / 60000.0;
+        }
+        catch { return 0; }
+    }
+
+    // 作息点：返回下一个作息时刻与台词，无则 MinValue
+    DateTime NextSchedulePoint(out string text)
+    {
+        text = "";
+        DateTime best = DateTime.MaxValue;
+        string bestText = "";
+        object[,] points = new object[,]
+        {
+            { schedLunch, 12, 0, "午休时间，休息一下" },
+            { schedOffWork, 18, 0, "下班啦，活动活动" },
+            { schedSleep, 23, 0, "该睡觉了" }
+        };
+        for (int i = 0; i < 3; i++)
+        {
+            if (!(bool)points[i, 0]) continue;
+            DateTime t = DateTime.Today.AddHours((int)points[i, 1]).AddMinutes((int)points[i, 2]);
+            if (t <= DateTime.Now) t = t.AddDays(1);
+            if (t < best) { best = t; bestText = (string)points[i, 3]; }
+        }
+        if (best == DateTime.MaxValue) return DateTime.MinValue;
+        text = bestText;
+        return best;
+    }
+
     void ScheduleCheck()
     {
         if (checkTimer == null) return;
@@ -783,6 +1049,10 @@ class PetForm : Form
         foreach (Behavior b in behaviors)
             if (b.NextDue < next) next = b.NextDue;
         if (pauseUntil > DateTime.Now && pauseUntil < next) next = pauseUntil;
+        if (pomodoroEnd > DateTime.Now && pomodoroEnd < next) next = pomodoroEnd;
+        string schedText;
+        DateTime sp = NextSchedulePoint(out schedText);
+        if (sp > DateTime.Now && sp < next) next = sp;
         double ms = (next - DateTime.Now).TotalMilliseconds;
         if (ms < 1000) ms = 1000;
         if (ms > 60000) ms = 60000;
@@ -806,7 +1076,37 @@ class PetForm : Form
         }
         catch { }
         tray.Text = NextInfo();
-        if (!sessionLocked && mode == M_HIDDEN && DateTime.Now >= pauseUntil && !IsFullscreenAppActive())
+        if (pomodoroEnd != DateTime.MinValue && DateTime.Now >= pomodoroEnd)
+            FinishPomodoro();
+        string schedText2;
+        DateTime sp2 = NextSchedulePoint(out schedText2);
+        // 作息点刚过（2 分钟内）且未触发过则提醒
+        foreach (object[] pt in new object[][]
+        {
+            new object[] { schedLunch, 12, 0, "午休时间，休息一下" },
+            new object[] { schedOffWork, 18, 0, "下班啦，活动活动" },
+            new object[] { schedSleep, 23, 0, "该睡觉了" }
+        })
+        {
+            if (!(bool)pt[0]) continue;
+            DateTime t = DateTime.Today.AddHours((int)pt[1]).AddMinutes((int)pt[2]);
+            string mark = t.ToString("yyyy-MM-dd HH:mm");
+            if (DateTime.Now >= t && DateTime.Now < t.AddMinutes(2) &&
+                lastSchedFired != mark && !sessionLocked &&
+                pomodoroEnd == DateTime.MinValue && mode == M_HIDDEN)
+            {
+                lastSchedFired = mark;
+                current = -1;
+                bubbleText = (string)pt[3];
+                happyAction = "stretch";
+                pendingHappy = true;
+                StartEnter();
+                break;
+            }
+        }
+        bool idleAway = idleThresholdMin > 0 && IdleMinutes() >= idleThresholdMin;
+        if (!sessionLocked && pomodoroEnd == DateTime.MinValue && !idleAway &&
+            mode == M_HIDDEN && DateTime.Now >= pauseUntil && !IsFullscreenAppActive())
         {
             for (int i = 0; i < behaviors.Count; i++)
             {
