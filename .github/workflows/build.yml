@@ -1,0 +1,26 @@
+name: build-portable
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile with in-box csc
+        shell: cmd
+        run: |
+          C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /codepage:65001 /out:SharkMaidPet.exe /resource:pet_front.png /resource:pet_side.png /resource:pet_back.png /resource:frame_drink.png /resource:frame_happy.png /resource:frame_stretch.png /resource:frame_walk.png /reference:System.Windows.Forms.dll /reference:System.Drawing.dll SharkMaidPet.cs
+      - name: Pack portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item SharkMaidPet.exe, portable.txt, README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath pet_guard-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pet_guard-portable
+          path: pet_guard-portable.zip
