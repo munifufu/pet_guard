@@ -69,7 +69,7 @@
 
 ### 便携版（推荐）
 
-从 [Actions](https://github.com/munifufu/pet_guard/actions) 下载最新构建的 `pet_guard-portable.zip`，解压后运行 `SharkMaidPet.exe`。`portable.txt` 在 exe 旁边时，配置和统计都存在 exe 所在文件夹，可整包拷到 U 盘带走。
+从 [Actions](https://github.com/munifufu/pet_guard/actions) 下载最新一次成功构建的产物：简单版选 `pet_guard-simple`，第二版选 `pet_guard-v2`，解压后运行 `SharkMaidPet.exe`。`portable.txt` 在 exe 旁边时，配置和统计都存在 exe 所在文件夹，可整包拷到 U 盘带走。
 
 ### 自己编译
 
@@ -84,3 +84,7 @@
 ## 许可
 
 代码 MIT。角色美术图不在 MIT 授权范围内，仅供个人使用，请勿商用或再分发。
+
+## 致谢
+
+本项目在 [LINUX DO](https://linux.do) 社区分享，感谢佬友们的反馈与监督。
