@@ -4,7 +4,7 @@
 
 ## 两个版本，按需选择
 
-| | 简单版（仓库根目录） | 第二版（`v2/` 文件夹） |
+| | 简单版（`simple/` 文件夹） | 复杂版（`complex/` 文件夹） |
 |---|---|---|
 | 适合 | 只想要健康提醒，安静不打扰 | 想要陪伴感和互动 |
 | 健康周期/健康分/番茄钟/安全模式 | ✅ | ✅ |
@@ -12,7 +12,14 @@
 | 互动动作（洗澡/喂小鱼干/跳绳三帧/绕圈眩晕/降落伞） | — | ✅ |
 | 陪打字模式（趴着看键盘、尾巴抬起、头顶气泡显示最后两个按键 2 秒后消失、提醒/打卡/互动都在趴姿上） | — | ✅ |
 
-下载：到 Actions 里选对应构建产物——`pet_guard-simple` 是简单版，`pet_guard-v2` 是第二版；或自己编译：简单版在根目录双击 `build.bat`，第二版进 `v2/` 双击 `build.bat`。
+下载：到 [Releases](https://github.com/munifufu/pet_guard/releases) 直接下单个 exe——`SharkMaidPet-Simple.exe` 是简单版，`SharkMaidPet-Complex.exe` 是复杂版，双击就能跑，不用编译。想要配置和皮肤都放在 exe 旁边方便整包带走的，下对应的 `pet_guard-simple-portable.zip` / `pet_guard-complex-portable.zip`，解压后运行里面的 `SharkMaidPet.exe`。
+
+仓库结构：
+
+```
+simple/    简单版源码（SharkMaidPet.cs + build.bat + assets/ 帧图）
+complex/   复杂版源码（同上，帧图更多）
+```
 
 设计原则：**后台占用像闹钟一样低**。隐藏时不加载图片、不渲染、不占线程，只有一个定时器等到下一个提醒时刻；她出现时才加载帧图，离开后立即释放。
 
@@ -49,7 +56,7 @@
 - **空闲判定**：键盘鼠标长时间无操作时推迟提醒，回来再提醒
 - **锁屏处理**：锁屏期间不提醒；长锁屏（如午休）解锁后周期重置，她出来伸个懒腰；短锁屏（去洗手间）不打乱节奏
 - **全屏感知**：全屏应用（游戏/视频）时推迟提醒
-- **换皮肤**：在配置目录 `skins/<名字>/` 放入同名帧图即可（pet_front/side/back、frame_drink/happy/stretch/walk/jump/flip1/flip2/flip3/bath/feed/dizzy/para，透明底、脚底对齐下沿），缺哪张自动用默认；在设置窗口「外观与判定」组下拉选择，保存后立即换装
+- **换皮肤**：在配置目录 `skins/<名字>/` 放入同名帧图即可（透明底、脚底对齐下沿，完整帧图名见 `skins/皮肤说明.txt`，首次运行自动生成），缺哪张自动用默认；在设置窗口「外观与判定」组下拉选择，保存后立即换装
 - **陪打工按键显示**：设置「外观与判定」组开关，默认关；打开后她在桌面上时，敲的键实时显示在气泡里，只显示、不记录、不联网
 - **打卡事件日志**：每次动作带时间戳记入配置目录 `log.txt`，在设置窗口「数据与配置」组可打开/导出复盘
 - **设置窗口**：不常用项收进托盘菜单的「设置…」单独界面，按提醒模式 / 工作制 / 健康目标 / 作息提醒 / 外观与判定 / 数据与配置分组；周期阶段时长（默认 20/40/60 分钟）、小口量/大休息量、提肛/番茄上限、她的大小、锁屏阈值、空闲判定、作息开关和时间都可调。暂停提醒 1 小时在托盘右键菜单里
@@ -67,19 +74,24 @@
 
 ## 使用方法
 
-### 便携版（推荐）
+### 单个 exe（推荐）
 
-从 [Actions](https://github.com/munifufu/pet_guard/actions) 下载最新一次成功构建的产物：简单版选 `pet_guard-simple`，第二版选 `pet_guard-v2`，解压后运行 `SharkMaidPet.exe`。`portable.txt` 在 exe 旁边时，配置和统计都存在 exe 所在文件夹，可整包拷到 U 盘带走。
+从 [Releases](https://github.com/munifufu/pet_guard/releases) 下载 `SharkMaidPet-Simple.exe`（简单版）或 `SharkMaidPet-Complex.exe`（复杂版），双击运行即可。默认形象已经打包进 exe 里，不需要任何附带文件；配置、统计和你自己做的皮肤存在 `%APPDATA%\SharkMaidPet\`（首次运行自动建好，含 `skins/` 皮肤文件夹和皮肤说明），在设置窗口里可以打开配置文件夹。
+
+### 便携包（配置跟 exe 走）
+
+下载 `pet_guard-simple-portable.zip` 或 `pet_guard-complex-portable.zip`，解压后运行 `SharkMaidPet.exe`。包里带了 `config/` 文件夹，配置、统计和皮肤都存在里面，整个文件夹拷到 U 盘或另一台电脑就能带走。想把单个 exe 改成便携模式：在 exe 旁边新建一个 `config` 文件夹（或放一个 `portable.txt`）即可。
 
 ### 自己编译
 
-需要 Windows 10/11（64 位）和系统自带的 .NET Framework 4.x，无需安装任何东西、无需管理员权限、不联网。把仓库文件放同一文件夹，双击 `build.bat` 即可生成 `SharkMaidPet.exe` 并启动。
+需要 Windows 10/11（64 位）和系统自带的 .NET Framework 4.x，无需安装任何东西、无需管理员权限、不联网。进 `simple/` 或 `complex/` 文件夹，双击 `build.bat` 即可生成 `SharkMaidPet.exe` 并启动。
 
 ## 配置文件
 
 - `behaviors.txt`：行为列表，每行 `名称|间隔分钟|提醒语|完成语|按钮文字|动作|每次数值|单位|每日目标`，可增删自定义行为，改完自动生效
 - `state.txt`：今日统计、健康分、等级、连续天数等状态（自动维护，不用手改）
-- 无 `portable.txt` 时，配置在 `%APPDATA%\SharkMaidPet\`
+- `skins/<名字>/`：你自己做的皮肤帧图，缺哪张自动用默认形象，说明见 `skins/皮肤说明.txt`
+- 配置位置：exe 旁有 `config/` 文件夹时用它（便携包）；否则在 `%APPDATA%\SharkMaidPet\`。旧版便携包把配置放在 exe 旁边的，升级后继续沿用原位置，不丢数据
 
 ## 许可
 

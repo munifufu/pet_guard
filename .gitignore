@@ -1,0 +1,8 @@
+*.exe
+dist/
+config/
+behaviors.txt
+state.txt
+log.txt
+history.txt
+skins/
