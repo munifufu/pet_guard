@@ -59,4 +59,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/SharkMaidPet-Simple.exe dist/SharkMaidPet-Complex.exe dist/pet_guard-simple-portable.zip dist/pet_guard-complex-portable.zip --title $env:GITHUB_REF_NAME --generate-notes
+          gh release create $env:GITHUB_REF_NAME --title $env:GITHUB_REF_NAME --generate-notes 2>$null
+          gh release upload $env:GITHUB_REF_NAME dist/SharkMaidPet-Simple.exe dist/SharkMaidPet-Complex.exe dist/pet_guard-simple-portable.zip dist/pet_guard-complex-portable.zip --clobber
