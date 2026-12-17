@@ -1,39 +1,62 @@
-name: build-portable
+name: build
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Build simple version
         shell: cmd
-        run: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:SharkMaidPet.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:pet_front.png /resource:pet_side.png /resource:pet_back.png /resource:frame_drink.png /resource:frame_happy.png /resource:frame_stretch.png /resource:frame_walk.png /resource:frame_jump.png /resource:frame_flip1.png /resource:frame_flip2.png /resource:frame_flip3.png /resource:frame_bath.png /resource:frame_feed.png /resource:frame_dizzy.png /resource:frame_para.png SharkMaidPet.cs
-      - name: Pack simple zip
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory dist-simple | Out-Null
-          Copy-Item SharkMaidPet.exe, portable.txt, README.md dist-simple/
-          Compress-Archive -Path dist-simple/* -DestinationPath pet_guard-simple.zip
-      - name: Build v2
+        working-directory: simple
+        run: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:SharkMaidPet-Simple.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:assets\pet_front.png,pet_front.png /resource:assets\pet_side.png,pet_side.png /resource:assets\pet_back.png,pet_back.png /resource:assets\frame_drink.png,frame_drink.png /resource:assets\frame_happy.png,frame_happy.png /resource:assets\frame_stretch.png,frame_stretch.png /resource:assets\frame_walk.png,frame_walk.png /resource:assets\frame_jump.png,frame_jump.png /resource:assets\frame_flip1.png,frame_flip1.png /resource:assets\frame_flip2.png,frame_flip2.png /resource:assets\frame_flip3.png,frame_flip3.png SharkMaidPet.cs
+
+      - name: Build complex version
         shell: cmd
-        working-directory: v2
-        run: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:SharkMaidPet.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:pet_front.png /resource:pet_side.png /resource:pet_back.png /resource:frame_drink.png /resource:frame_happy.png /resource:frame_stretch.png /resource:frame_walk.png /resource:frame_jump.png /resource:frame_flip1.png /resource:frame_flip2.png /resource:frame_flip3.png /resource:frame_bath.png /resource:frame_feed.png /resource:frame_dizzy.png /resource:frame_para.png /resource:frame_rope.png /resource:frame_rope2.png /resource:frame_rope3.png /resource:frame_prone.png /resource:frame_prone_blink.png /resource:frame_prone_tailup.png /resource:frame_prone_dizzy.png SharkMaidPet.cs
-      - name: Pack v2 zip
+        working-directory: complex
+        run: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /codepage:65001 /target:winexe /out:SharkMaidPet-Complex.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:assets\pet_front.png,pet_front.png /resource:assets\pet_side.png,pet_side.png /resource:assets\pet_back.png,pet_back.png /resource:assets\frame_drink.png,frame_drink.png /resource:assets\frame_happy.png,frame_happy.png /resource:assets\frame_stretch.png,frame_stretch.png /resource:assets\frame_walk.png,frame_walk.png /resource:assets\frame_jump.png,frame_jump.png /resource:assets\frame_flip1.png,frame_flip1.png /resource:assets\frame_flip2.png,frame_flip2.png /resource:assets\frame_flip3.png,frame_flip3.png /resource:assets\frame_bath.png,frame_bath.png /resource:assets\frame_feed.png,frame_feed.png /resource:assets\frame_dizzy.png,frame_dizzy.png /resource:assets\frame_para.png,frame_para.png /resource:assets\frame_rope.png,frame_rope.png /resource:assets\frame_rope2.png,frame_rope2.png /resource:assets\frame_rope3.png,frame_rope3.png /resource:assets\frame_prone.png,frame_prone.png /resource:assets\frame_prone_blink.png,frame_prone_blink.png /resource:assets\frame_prone_tailup.png,frame_prone_tailup.png /resource:assets\frame_prone_dizzy.png,frame_prone_dizzy.png SharkMaidPet.cs
+
+      - name: Pack portable zips (exe + config folder)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory dist-v2 | Out-Null
-          Copy-Item v2/SharkMaidPet.exe, portable.txt, README.md dist-v2/
-          Compress-Archive -Path dist-v2/* -DestinationPath pet_guard-v2.zip
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item simple/SharkMaidPet-Simple.exe, complex/SharkMaidPet-Complex.exe dist/
+          foreach ($v in @(@{Name='simple'; Exe='simple/SharkMaidPet-Simple.exe'}, @{Name='complex'; Exe='complex/SharkMaidPet-Complex.exe'})) {
+            $dir = "dist/portable-$($v.Name)"
+            New-Item -ItemType Directory "$dir/config/skins" -Force | Out-Null
+            Copy-Item $v.Exe "$dir/SharkMaidPet.exe"
+            Copy-Item README.md $dir/
+            Set-Content "$dir/portable.txt" "Config and skins live in the config folder beside this file. Delete portable.txt and the config folder to use %APPDATA%\SharkMaidPet instead."
+            Compress-Archive -Path "$dir/*" -DestinationPath "dist/pet_guard-$($v.Name)-portable.zip"
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: pet_guard-simple
-          path: pet_guard-simple.zip
+          path: |
+            dist/SharkMaidPet-Simple.exe
+            dist/pet_guard-simple-portable.zip
+
       - uses: actions/upload-artifact@v4
         with:
-          name: pet_guard-v2
-          path: pet_guard-v2.zip
+          name: pet_guard-complex
+          path: |
+            dist/SharkMaidPet-Complex.exe
+            dist/pet_guard-complex-portable.zip
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME dist/SharkMaidPet-Simple.exe dist/SharkMaidPet-Complex.exe dist/pet_guard-simple-portable.zip dist/pet_guard-complex-portable.zip --title $env:GITHUB_REF_NAME --generate-notes
